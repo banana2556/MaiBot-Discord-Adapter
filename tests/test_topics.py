@@ -132,6 +132,40 @@ def test_long_running_unquoted_thread_cannot_absorb_new_subject() -> None:
     assert store["of"]["deck"] != tid
 
 
+def test_empty_quote_does_not_reopen_old_thread_with_empty_member() -> None:
+    store = topics.new_store()
+    old = _msg("", "甲", "舊訊息沒有 ID", 1000.0)
+    tid = topics.add_member(store, None, old, topics.topic_line(old, {}))
+    followup = _msg("old", "乙", "舊串", 2800.0)
+    topics.add_member(store, tid, followup, topics.topic_line(followup, {}))
+    new = _msg("new", "丙", "新話題", 3820.0)
+    questions, _, _ = topics.topic_questions(store, [new], {id(new): "1"}, {}, 3820.0)
+    assert "t1" not in questions.get("topic_1", {}).get("criteria", {})
+    assert store["of"]["new"] != tid
+
+
+def test_new_deck_and_secret_pack_stay_out_of_prior_superframe_thread() -> None:
+    """按事故時間重播候選與分配，檢查最終焦點串不包含超框。"""
+    store = topics.new_store()
+    superframe = _msg("superframe", "甲", "超框與 UR 粉", 1000.0)
+    old_tid = topics.add_member(store, None, superframe, topics.topic_line(superframe, {}))
+    last_old = _msg("last-superframe", "乙", "法克", 2800.0)
+    topics.add_member(store, old_tid, last_old, topics.topic_line(last_old, {}))
+    deck = _msg("deck", "甲", "新的牌組截圖", 3820.0)
+    questions, keys, _ = topics.topic_questions(store, [deck], {id(deck): "1"}, {}, 3820.0)
+    assert old_tid not in [target for key in keys.values() for kind, target in key["options"].values() if kind == "topic"]
+    assert store["of"]["deck"] != old_tid
+    shop = _msg("shop", "乙", "新禮包圖片", 4405.0)
+    secret = _msg("secret", "乙", "這兩張會開秘密包", 4518.0)
+    window = [shop, secret]
+    questions, keys, _ = topics.topic_questions(store, window, {id(shop): "1", id(secret): "2"}, {}, 4518.0)
+    assert all(old_tid not in [target for kind, target in key["options"].values() if kind == "topic"] for key in keys.values())
+    assert "m1" in questions["topic_2"]["criteria"]
+    topics.apply_topics(store, keys, {"topic_1": {"choice": "none"}, "topic_2": {"choice": "m1"}})
+    assert store["of"]["secret"] == store["of"]["shop"] != old_tid
+    assert "superframe" not in topics.focus_ids(store, "secret", ["superframe", "shop", "secret"])
+
+
 def test_long_running_thread_still_allows_explicit_reply() -> None:
     store = topics.new_store()
     beginning = _msg("superframe", "甲", "超框與 UR 粉", 1000.0)

@@ -198,7 +198,7 @@ def describe_topic(topic: Mapping[str, Any], at: Optional[float]) -> str:
 def own_topic(window: Sequence[Mapping[str, Any]], index: int, store: Mapping[str, Any], remembered: Mapping[str, Any]) -> Optional[int]:
     """她說的那則屬於哪一串：她回覆的那則，沒有就是她說之前最近叫她的那則，再沒有就是最近一則別人說的。"""
     message = window[index]
-    if message["quote"] in store["of"]:
+    if message["quote"] and message["quote"] in store["of"]:
         return store["of"][message["quote"]]
     earlier = [m for m in window[:index] if not m["self"] and m["msg_id"] in store["of"]]
     calling = [m for m in earlier if (remembered.get(m["msg_id"]) or {}).get("addressed")]
@@ -259,14 +259,14 @@ def topic_questions(
             tid for tid, topic in store["topics"].items()
             if active_topic(topic, now)
             and (
-                message["quote"] in topic["members"]
+                message["quote"] and message["quote"] in topic["members"]
                 or not (
                     now - float(topic["created"]) >= LONG_SEGMENT_SECONDS
                     and now - float(topic["last"]) >= LONG_SEGMENT_IDLE_SECONDS
                 )
             )
         ]
-        quoted_topic = store["of"].get(message["quote"])
+        quoted_topic = store["of"].get(message["quote"]) if message["quote"] else None
         candidates = active[-LIVE_TOPICS:]
         if quoted_topic in active and quoted_topic not in candidates:
             candidates.insert(0, quoted_topic)
