@@ -18,6 +18,7 @@ import html
 import math
 import random
 import re
+import sqlite3
 import time
 from collections import OrderedDict, deque
 from datetime import datetime
@@ -32,7 +33,7 @@ from maibot_sdk.types import ToolParameterInfo, ToolParamType
 from ..config import PAGE_FIELDS
 from ..constants import DEFAULT_PLATFORM_NAME
 from .agenda import mark_handled
-from .decision import TIMEOUT_SECONDS
+from .decision import TIMEOUT_SECONDS, TopicDecisionJournal
 from .decision import ask as ask_decision
 from .life.common import load_state, save_state, short_time
 from .reply_links import EMOTE_ONLY, plain
@@ -436,6 +437,14 @@ class EmoteMixin:
         )
         latency_ms = round((time.monotonic() - started) * 1000)
         failed = answers is None
+        journal = getattr(self, "_topic_decision_journal", None)
+        if journal is None and self._threads_path is not None:
+            journal = TopicDecisionJournal(self._threads_path.with_name("topic_decisions.sqlite3"))
+        if journal is not None and keys:
+            try:
+                journal.record(session_id, questions, keys, answers, store)
+            except (OSError, sqlite3.Error) as exc:
+                self.ctx.logger.warning(f"分題決策紀錄失敗：{exc!r}")
         topic_summary = apply_topics(store, keys, answers)
         # 待辦優先（叫她還沒回的、子代理查完還沒回的）；沒有就是上面挑的（叫她的、最新一則別人說的）
         if item := self._agenda_focus(session_id, [message["msg_id"] for message in window if not message["self"]]):

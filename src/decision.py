@@ -6,6 +6,9 @@
 """
 
 import asyncio
+import json
+import os
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -63,6 +66,47 @@ async def ask(
         return None
     answers = data.get("answers") if isinstance(data, dict) else None
     return answers if isinstance(answers, dict) else None
+
+
+class TopicDecisionJournal:
+    """持久化分題決策的 ID、候選與答案，不儲存私人訊息正文或憑證。"""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def record(self, session_id: str, questions: Dict[str, Any], keys: Dict[str, Any], answers: Optional[Dict[str, Any]], store: Dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            os.close(fd)
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS topic_decisions (id INTEGER PRIMARY KEY, chat TEXT NOT NULL, msg_id TEXT NOT NULL, payload TEXT NOT NULL)")
+            for question_id, key in keys.items():
+                choices = {name: {"kind": kind, "target": target} for name, (kind, target) in key["options"].items()}
+                choices["none"] = {"kind": "new", "target": None}
+                answer = (answers or {}).get(question_id)
+                answer = answer if isinstance(answer, dict) else {}
+                result = {"choice": answer.get("choice"), "probabilities": answer.get("probabilities", {})}
+                payload = {
+                    "question_id": question_id,
+                    "msg_id": key["msg_id"],
+                    "question": questions[question_id],
+                    "message": {
+                        "quote": key["message"].get("quote") or "",
+                        "time": key["message"].get("time"),
+                        "self": bool(key["message"].get("self")),
+                    },
+                    "candidates": choices,
+                    "answer": result,
+                    "store_version": {"topic_count": len(store["topics"]), "next": store["next"]},
+                }
+                db.execute("INSERT INTO topic_decisions(chat,msg_id,payload) VALUES (?,?,?)", (session_id, key["msg_id"], json.dumps(payload, ensure_ascii=False)))
+
+    def read(self, session_id: str) -> List[Dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        with sqlite3.connect(f"file:{self.path}?mode=ro", uri=True) as db:
+            return [json.loads(row[0]) for row in db.execute("SELECT payload FROM topic_decisions WHERE chat=? ORDER BY id", (session_id,))]
 
 
 class DecisionStats:

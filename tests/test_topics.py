@@ -2,7 +2,7 @@
 
 import asyncio
 
-from test_emote import FUNNY, LAUGH, LATEST, _message_item, _topics
+from test_emote import FUNNY, LAUGH, LATEST, _env, _inbound, _message_item, _topics
 from test_recall import _item, _planner, _run, _setup
 from test_typing_indicator import _load_adapter_module
 
@@ -119,51 +119,118 @@ def test_reply_to_another_subject_must_be_judged_not_inherited() -> None:
     assert store["of"]["sale"] != store["of"]["t1"]
 
 
-def test_long_running_unquoted_thread_cannot_absorb_new_subject() -> None:
-    """15:12 的超框串不應在 15:59 再接住新牌組、禮包和秘密包。"""
+def test_topic_candidate_retains_semantic_anchor_when_recent_lines_are_fillers() -> None:
     store = topics.new_store()
-    beginning = _msg("superframe", "甲", "超框與 UR 粉", 1000.0)
-    tid = topics.add_member(store, None, beginning, topics.topic_line(beginning, {}))
-    recent = _msg("last-superframe", "乙", "超框法克", 2800.0)
-    topics.add_member(store, tid, recent, topics.topic_line(recent, {}))
-    deck = _msg("deck", "丙", "新的牌組截圖", 3820.0)  # 舊串開始 47 分鐘，最近一句 17 分鐘前
-    questions, keys, _ = topics.topic_questions(store, [deck], {id(deck): "1"}, {}, 3820.0)
-    assert "t1" not in questions.get("topic_1", {}).get("criteria", {})
-    assert store["of"]["deck"] != tid
+    first = _msg("superframe", "甲", "抽卡出超框", 1000.0)
+    tid = topics.add_member(store, None, first, topics.topic_line(first, {}))
+    image = _msg("deck", "甲", "[圖片：組卡界面，九張卡，粉色怪獸]", 1010.0)
+    topics.add_member(store, tid, image, topics.topic_line(image, {}))
+    for number, text in enumerate(("喔漏", "你知道的"), 1):
+        m = _msg(f"filler{number}", "甲", text, 1010.0 + number)
+        topics.add_member(store, tid, m, topics.topic_line(m, {}))
+    shop = _msg("shop", "乙", "[圖片：商城寶石禮包]", 1013.0)
+    questions, _, _ = topics.topic_questions(store, [shop], {id(shop): "1"}, {}, 1013.0)
+    criterion = questions["topic_1"]["criteria"][f"t{tid}"]
+    assert "組卡界面" in criterion, "近期簡短接話不可洗掉決定話題的圖片內容"
+    assert "商城寶石禮包" in questions["topic_1"]["instructions"]
 
 
-def test_empty_quote_does_not_reopen_old_thread_with_empty_member() -> None:
+def test_long_running_thread_is_offered_for_semantic_continuation() -> None:
+    """不靠 45/10 門檻硬切；延續與轉題都由可見內容決定。"""
+    store = topics.new_store()
+    start = _msg("start", "甲", "抽卡超框", 1000.0)
+    tid = topics.add_member(store, None, start, topics.topic_line(start, {}))
+    previous = _msg("previous", "乙", "超框", 2800.0)
+    topics.add_member(store, tid, previous, topics.topic_line(previous, {}))
+    continuation = _msg("continuation", "丙", "我的超框也出閃", 3820.0)
+    questions, keys, _ = topics.topic_questions(store, [continuation], {id(continuation): "1"}, {}, 3820.0)
+    assert f"t{tid}" in questions["topic_1"]["criteria"]
+    topics.apply_topics(store, keys, {"topic_1": {"choice": f"t{tid}"}})
+    assert store["of"]["continuation"] == tid
+
+
+def test_empty_quote_is_not_labeled_as_explicit_reply() -> None:
     store = topics.new_store()
     old = _msg("", "甲", "舊訊息沒有 ID", 1000.0)
     tid = topics.add_member(store, None, old, topics.topic_line(old, {}))
-    followup = _msg("old", "乙", "舊串", 2800.0)
-    topics.add_member(store, tid, followup, topics.topic_line(followup, {}))
-    new = _msg("new", "丙", "新話題", 3820.0)
-    questions, _, _ = topics.topic_questions(store, [new], {id(new): "1"}, {}, 3820.0)
-    assert "t1" not in questions.get("topic_1", {}).get("criteria", {})
-    assert store["of"]["new"] != tid
+    new = _msg("new", "丙", "新話題", 1010.0)
+    questions, _, _ = topics.topic_questions(store, [new], {id(new): "1"}, {}, 1010.0)
+    assert "這則回覆了本串" not in questions["topic_1"]["criteria"][f"t{tid}"]
 
 
-def test_new_deck_and_secret_pack_stay_out_of_prior_superframe_thread() -> None:
-    """按事故時間重播候選與分配，檢查最終焦點串不包含超框。"""
+def test_secret_pack_new_topic_keeps_superframe_out_of_focus() -> None:
+    """保留候選供語意判斷；模型選新串後上下文不可混入舊超框。"""
     store = topics.new_store()
-    superframe = _msg("superframe", "甲", "超框與 UR 粉", 1000.0)
+    superframe = _msg("superframe", "甲", "抽卡超框", 1000.0)
     old_tid = topics.add_member(store, None, superframe, topics.topic_line(superframe, {}))
-    last_old = _msg("last-superframe", "乙", "法克", 2800.0)
-    topics.add_member(store, old_tid, last_old, topics.topic_line(last_old, {}))
-    deck = _msg("deck", "甲", "新的牌組截圖", 3820.0)
-    questions, keys, _ = topics.topic_questions(store, [deck], {id(deck): "1"}, {}, 3820.0)
-    assert old_tid not in [target for key in keys.values() for kind, target in key["options"].values() if kind == "topic"]
-    assert store["of"]["deck"] != old_tid
-    shop = _msg("shop", "乙", "新禮包圖片", 4405.0)
-    secret = _msg("secret", "乙", "這兩張會開秘密包", 4518.0)
+    shop = _msg("shop", "乙", "[圖片：商城禮包]", 1010.0)
+    secret = _msg("secret", "乙", "這兩張開秘密包", 1011.0)
     window = [shop, secret]
-    questions, keys, _ = topics.topic_questions(store, window, {id(shop): "1", id(secret): "2"}, {}, 4518.0)
-    assert all(old_tid not in [target for kind, target in key["options"].values() if kind == "topic"] for key in keys.values())
+    questions, keys, _ = topics.topic_questions(store, window, {id(shop): "1", id(secret): "2"}, {}, 1011.0)
+    assert f"t{old_tid}" in questions["topic_1"]["criteria"]
     assert "m1" in questions["topic_2"]["criteria"]
     topics.apply_topics(store, keys, {"topic_1": {"choice": "none"}, "topic_2": {"choice": "m1"}})
     assert store["of"]["secret"] == store["of"]["shop"] != old_tid
     assert "superframe" not in topics.focus_ids(store, "secret", ["superframe", "shop", "secret"])
+
+
+def test_analyze_persists_topic_decision_candidates_and_answer(monkeypatch, tmp_path) -> None:
+    env = _env(monkeypatch, answers=[{"topic_2": {"choice": "none", "probabilities": {"none": 0.91}}}])
+    env.plugin._topic_decision_journal = _load_adapter_module("src.decision").TopicDecisionJournal(tmp_path / "decisions.sqlite3")
+    old = _message_item(alias(FUNNY), "甲", "抽卡超框")
+    new = _message_item(alias(LATEST), "乙", "商城禮包")
+    env.plugin._topics["s1"] = topics.new_store()
+    first = _msg(alias(FUNNY), "甲", "抽卡超框", 1000.0)
+    topics.add_member(env.plugin._topics["s1"], None, first, topics.topic_line(first, {}))
+    env.plugin._remember_inbound("s1", _inbound(LATEST))
+    kwargs = _planner()
+    kwargs["items"][2:] = [old, new]
+    _run(env, kwargs)
+    rows = env.plugin._topic_decision_journal.read("s1")
+    assert rows and rows[-1]["msg_id"] == alias(LATEST)
+    assert rows[-1]["answer"]["choice"] == "none"
+
+
+def test_topic_journal_failure_does_not_break_planner(monkeypatch, tmp_path) -> None:
+    env = _env(monkeypatch, answers=[{"topic_2": {"choice": "none"}}])
+    journal = _load_adapter_module("src.decision").TopicDecisionJournal(tmp_path / "missing" / "journal.sqlite3")
+    def unavailable(*args, **kwargs):
+        raise OSError("disk unavailable")
+    journal.record = unavailable
+    env.plugin._topic_decision_journal = journal
+    old = _message_item(alias(FUNNY), "甲", "抽卡超框")
+    new = _message_item(alias(LATEST), "乙", "商城禮包")
+    store = topics.new_store()
+    first = _msg(alias(FUNNY), "甲", "抽卡超框", 1000.0)
+    topics.add_member(store, None, first, topics.topic_line(first, {}))
+    env.plugin._topics["s1"] = store
+    env.plugin._remember_inbound("s1", _inbound(LATEST))
+    kwargs = _planner()
+    kwargs["items"][2:] = [old, new]
+    result = _run(env, kwargs)
+    assert alias(LATEST) in store["of"]
+    assert result["items"]
+
+
+def test_topic_decision_journal_records_candidate_and_model_answer_without_private_text(tmp_path) -> None:
+    from test_typing_indicator import _load_adapter_module
+    journal = _load_adapter_module("src.decision").TopicDecisionJournal(tmp_path / "decisions.sqlite3")
+    store = topics.new_store()
+    old = _msg("superframe", "甲", "私人超框內容", 1000.0)
+    tid = topics.add_member(store, None, old, topics.topic_line(old, {}))
+    incoming = _msg("shop", "乙", "私人禮包內容", 1010.0)
+    questions, keys, _ = topics.topic_questions(store, [incoming], {id(incoming): "1"}, {}, 1010.0)
+    answers = {"topic_1": {"choice": "none", "probabilities": {f"t{tid}": 0.1, "none": 0.9}}}
+    journal.record("s1", questions, keys, answers, store)
+    topics.apply_topics(store, keys, answers)
+    rows = journal.read("s1")
+    assert len(rows) == 1 and rows[0]["msg_id"] == "shop"
+    assert rows[0]["candidates"] == {f"t{tid}": {"kind": "topic", "target": tid}, "none": {"kind": "new", "target": None}}
+    assert rows[0]["answer"]["choice"] == "none" and rows[0]["answer"]["probabilities"]["none"] == 0.9
+    assert rows[0]["store_version"]["topic_count"] == 1
+    assert rows[0]["question"] == questions["topic_1"]
+    assert rows[0]["message"]["quote"] == ""
+    assert (tmp_path / "decisions.sqlite3").stat().st_mode & 0o077 == 0
 
 
 def test_long_running_thread_still_allows_explicit_reply() -> None:
