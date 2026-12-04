@@ -119,6 +119,30 @@ def test_reply_to_another_subject_must_be_judged_not_inherited() -> None:
     assert store["of"]["sale"] != store["of"]["t1"]
 
 
+def test_long_running_unquoted_thread_cannot_absorb_new_subject() -> None:
+    """15:12 的超框串不應在 15:59 再接住新牌組、禮包和秘密包。"""
+    store = topics.new_store()
+    beginning = _msg("superframe", "甲", "超框與 UR 粉", 1000.0)
+    tid = topics.add_member(store, None, beginning, topics.topic_line(beginning, {}))
+    recent = _msg("last-superframe", "乙", "超框法克", 2800.0)
+    topics.add_member(store, tid, recent, topics.topic_line(recent, {}))
+    deck = _msg("deck", "丙", "新的牌組截圖", 3820.0)  # 舊串開始 47 分鐘，最近一句 17 分鐘前
+    questions, keys, _ = topics.topic_questions(store, [deck], {id(deck): "1"}, {}, 3820.0)
+    assert "t1" not in questions.get("topic_1", {}).get("criteria", {})
+    assert store["of"]["deck"] != tid
+
+
+def test_long_running_thread_still_allows_explicit_reply() -> None:
+    store = topics.new_store()
+    beginning = _msg("superframe", "甲", "超框與 UR 粉", 1000.0)
+    tid = topics.add_member(store, None, beginning, topics.topic_line(beginning, {}))
+    recent = _msg("last-superframe", "乙", "超框法克", 2800.0)
+    topics.add_member(store, tid, recent, topics.topic_line(recent, {}))
+    reply = _msg("reply", "丙", "回答超框", 3820.0, quote="superframe")
+    questions, _, _ = topics.topic_questions(store, [reply], {id(reply): "1"}, {}, 3820.0)
+    assert "t1" in questions["topic_1"]["criteria"]
+
+
 def test_legacy_giant_thread_is_not_an_active_candidate() -> None:
     store = topics.new_store()
     for i in range(60):

@@ -31,6 +31,9 @@ ASSIGN_LIMIT = 6
 TOPIC_TTL_SECONDS = 12 * 3600
 # 一段對話最多延續兩小時；舊版沒有 created 的巨串只保留歷史，不再當候選。
 SEGMENT_SECONDS = 2 * 3600
+# 無引用時，久未接續的長段不再作為候選；明確回覆仍可續接。
+LONG_SEGMENT_SECONDS = 45 * 60
+LONG_SEGMENT_IDLE_SECONDS = 10 * 60
 MAX_TOPICS = 60
 # 每串留給「話題串」頁顯示的最後幾則
 TOPIC_ITEMS = 30
@@ -252,7 +255,17 @@ def topic_questions(
             continue  # Discord 尚無預覽就不永久分串；沒有預覽的訊息保持待定
         options: Dict[str, Tuple[str, Any]] = {}
         criteria: Dict[str, str] = {}
-        active = [tid for tid, topic in store["topics"].items() if active_topic(topic, now)]
+        active = [
+            tid for tid, topic in store["topics"].items()
+            if active_topic(topic, now)
+            and (
+                message["quote"] in topic["members"]
+                or not (
+                    now - float(topic["created"]) >= LONG_SEGMENT_SECONDS
+                    and now - float(topic["last"]) >= LONG_SEGMENT_IDLE_SECONDS
+                )
+            )
+        ]
         quoted_topic = store["of"].get(message["quote"])
         candidates = active[-LIVE_TOPICS:]
         if quoted_topic in active and quoted_topic not in candidates:
